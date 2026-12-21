@@ -87,7 +87,7 @@ Releases are manual: go to **Actions → Release → Run workflow** on `main`. T
 | `feat!: ...` or a `BREAKING CHANGE:` footer | major (minor while on 0.x) |
 | `chore:`, `docs:`, `ci:`, ... | none (nothing to release) |
 
-The workflow builds Windows, Linux and macOS binaries, then creates the tag and GitHub release with the binaries and generated release notes attached. It publishes nothing unless every build succeeds. The first release uses the version in `Cargo.toml` (0.1.0). After that, the version comes from tags and is stamped into the build, so `Cargo.toml` in the repo is not bumped.
+The workflow builds Windows and Linux binaries, then creates the tag and GitHub release with the binaries and generated release notes attached. It publishes nothing unless every build succeeds. The first release uses the version in `Cargo.toml` (0.1.0). After that, the version comes from tags and is stamped into the build, so `Cargo.toml` in the repo is not bumped.
 
 Run options:
 - **bump**: `auto` decides from the commits. `patch` / `minor` / `major` forces that bump, taken literally, so `major` on 0.x gives 1.0.0.
