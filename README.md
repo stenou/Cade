@@ -15,15 +15,23 @@ An arcade emulator frontend written in Rust ([egui](https://github.com/emilk/egu
 - Built for cabinets: a menu with Restart / Shut down / Exit to desktop, a mouse cursor that hides when idle, and a gamepad combo that force-quits a stuck game
 - Minimizes while a game runs, and reliably takes the foreground back when the emulator exits
 
-## Running
+## Getting started
+
+1. Install [MAME](https://www.mamedev.org/release.html) (`winget install MAMEdev.MAME`, or `sudo apt install mame`) and put your ROMs in its `roms` folder.
+2. Download Cade from the [latest release](https://github.com/stenou/Cade/releases/latest) and unzip it anywhere:
+   - **Windows:** run `cade.exe`. It's a single file with nothing else to install. Windows may warn that it's from an unknown publisher; choose **More info → Run anyway**.
+   - **Linux:** `tar xzf cade-*.tar.gz`, then run `cade` from the extracted folder.
+3. If Cade doesn't find any games, it opens **Set up Cade**. It looks for MAME in the usual places. Use **Browse…** to pick the emulator program and ROM folder if it guessed wrong, then click **Save and scan**. It can also install the Start + Coin exit combo into MAME for you.
+
+You can reopen setup any time from the menu (**Esc → Set up emulator…**). Everything is stored in a commented config file: `%APPDATA%\cade\config.toml` on Windows, `~/.config/cade/config.toml` on Linux. Controls, filters, cabinet options and extra emulators are set there. Choose **Rescan games** in the menu (or press **R**) after editing it.
+
+### Building from source
 
 ```sh
 cargo run --release
 # or with a specific config file
 cargo run --release -- --config path/to/config.toml
-```
-
-On first run Cade writes a commented default config to `%APPDATA%\cade\config.toml` (`~/.config/cade/config.toml` on Linux). Edit it to point at your emulator, then choose **Rescan games** from the menu (or press **R**) to reload. Favorites and stats are kept in `state.json` in the same data folder.
+``` Favorites and stats are kept in `state.json` in the same data folder.
 
 ```toml
 [[emulator]]
@@ -62,7 +70,7 @@ While a game runs, holding the gamepad `kill_combo` (default Start + Select) for
 
 ## Setting up a cabinet
 
-1. **Exit games without a keyboard.** Copy [`extras/mame/ctrlr/cade.cfg`](extras/mame/ctrlr/cade.cfg) to `<mame>/ctrlr/` and set `ctrlr cade` in `mame.ini`. Then Start + Coin (keys `1` + `5`) or Start + Select on a gamepad quits back to Cade. Setting `skip_gameinfo 1` in `mame.ini` also skips MAME's info screen.
+1. **Exit games without a keyboard.** Tick the exit-combo box in **Set up Cade**, or do it by hand: copy [`extras/mame/ctrlr/cade.cfg`](extras/mame/ctrlr/cade.cfg) to `<mame>/ctrlr/` and set `ctrlr cade` in `mame.ini`. Then Start + Coin (keys `1` + `5`) or Start + Select on a gamepad quits back to Cade. Setting `skip_gameinfo 1` in `mame.ini` also skips MAME's info screen.
 2. **Trim the list.** Download `catver.ini`, set `catver = "..."` on the emulator, and adjust `exclude_categories` / `hide_mature`.
 3. **Lock it down.** Set `fullscreen = true`, and set `allow_exit = false` so players can't drop to the desktop.
 4. **Boot straight into Cade (Windows).** Turn on automatic sign-in (`netplwiz`, or Settings → Accounts → Sign-in options). Put a shortcut to `cade.exe` in `shell:startup`, or for a true kiosk, make Cade the shell with [Shell Launcher](https://learn.microsoft.com/windows/configuration/shell-launcher/). Pause Windows Update and turn on Do Not Disturb so pop-ups don't cover games.
@@ -106,5 +114,7 @@ The logic lives in [`.github/scripts/next-version.sh`](.github/scripts/next-vers
 | `src/input.rs`    | Actions, configurable keyboard and gamepad bindings (gilrs), kill combo |
 | `src/state.rs`    | Favorites and play stats |
 | `src/platform.rs` | Taking the foreground back on Windows |
+| `src/setup.rs`    | First-run setup screen: emulator detection, config writing, exit-combo install |
+| `.cargo/config.toml` | Static C runtime for Windows release builds (no VC++ redistributable needed) |
 | `src/app.rs`      | The UI and menu |
 | `extras/mame/`    | MAME controller config with exit combos |

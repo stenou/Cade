@@ -89,6 +89,14 @@ pub fn power(p: Power) -> Result<()> {
     Ok(())
 }
 
+/// Keeps a console window from flashing up for a helper command on Windows.
+pub fn hide_console(c: &mut Command) {
+    #[cfg(windows)]
+    hidden(c);
+    #[cfg(not(windows))]
+    let _ = c;
+}
+
 #[cfg(windows)]
 fn hidden(c: &mut Command) -> &mut Command {
     use std::os::windows::process::CommandExt;

@@ -7,6 +7,7 @@ mod launcher;
 mod library;
 mod mame;
 mod platform;
+mod setup;
 mod state;
 
 use anyhow::Result;

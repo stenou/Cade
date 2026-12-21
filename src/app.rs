@@ -2,6 +2,7 @@ use crate::config::{self, Config};
 use crate::input::{Action, Gamepads, Keyboard};
 use crate::launcher::{self, ExitInfo, Power};
 use crate::library::{self, Game, LoadMsg};
+use crate::setup::{Outcome, SetupForm};
 use crate::state::{self, State};
 use eframe::egui::{
     self, pos2, Align, Align2, Color32, FontId, Key, Layout, RichText, Sense, Stroke, Vec2,
@@ -43,6 +44,7 @@ impl Filter {
 enum MenuItem {
     Resume,
     Rescan,
+    Setup,
     Fullscreen,
     ExitToDesktop,
     Restart,
@@ -54,6 +56,7 @@ impl MenuItem {
         match self {
             MenuItem::Resume => "Back to games",
             MenuItem::Rescan => "Rescan games",
+            MenuItem::Setup => "Set up emulator…",
             MenuItem::Fullscreen => "Toggle fullscreen",
             MenuItem::ExitToDesktop => "Exit to desktop",
             MenuItem::Restart => "Restart",
@@ -106,6 +109,10 @@ pub struct CadeApp {
     running: Option<Running>,
     /// Selected row when the menu is open.
     menu: Option<usize>,
+    /// The setup screen, when it's showing.
+    setup: Option<SetupForm>,
+    /// Whether setup was already offered automatically this session.
+    setup_offered: bool,
     fullscreen: bool,
     last_pointer_activity: Instant,
     /// Ignore input until then, so buttons still held from quitting a game don't act.
@@ -158,6 +165,8 @@ impl CadeApp {
             toast: None,
             running: None,
             menu: None,
+            setup: None,
+            setup_offered: false,
             last_pointer_activity: Instant::now(),
             input_grace_until: None,
             refocus_until: None,
@@ -292,8 +301,16 @@ impl CadeApp {
         ));
     }
 
+    fn open_setup(&mut self) {
+        self.menu = None;
+        self.setup = Some(SetupForm::new(&self.config));
+    }
+
     fn launch_selected(&mut self, ctx: &egui::Context) {
         let Some(game) = self.selected_game().cloned() else {
+            if self.games.is_empty() && self.loader.is_none() {
+                self.open_setup();
+            }
             return;
         };
         let Some(emu) = self.config.emulators.get(game.emulator) else {
@@ -343,7 +360,12 @@ impl CadeApp {
     // ---- menu ----
 
     fn menu_items(&self) -> Vec<MenuItem> {
-        let mut items = vec![MenuItem::Resume, MenuItem::Rescan, MenuItem::Fullscreen];
+        let mut items = vec![
+            MenuItem::Resume,
+            MenuItem::Rescan,
+            MenuItem::Setup,
+            MenuItem::Fullscreen,
+        ];
         if self.config.allow_exit {
             items.push(MenuItem::ExitToDesktop);
         }
@@ -362,6 +384,7 @@ impl CadeApp {
         match item {
             MenuItem::Resume => {}
             MenuItem::Rescan => self.rescan(ctx),
+            MenuItem::Setup => self.open_setup(),
             MenuItem::Fullscreen => self.toggle_fullscreen(ctx),
             MenuItem::ExitToDesktop => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             MenuItem::Restart | MenuItem::Shutdown => {
@@ -408,6 +431,11 @@ impl CadeApp {
         if finished {
             self.loader = None;
             self.status = None;
+            // Nothing to show yet: walk the user through pointing Cade at their emulator.
+            if self.games.is_empty() && !self.setup_offered {
+                self.setup_offered = true;
+                self.open_setup();
+            }
         }
     }
 
@@ -652,9 +680,14 @@ impl CadeApp {
                     ui.add_space(24.0);
                     if self.games.is_empty() && self.loader.is_none() {
                         ui.heading("No games found");
-                        ui.label("Point Cade at your emulator and ROM folders in:");
-                        ui.monospace(self.config_path.display().to_string());
-                        ui.label("then choose Rescan games from the menu.");
+                        ui.add_space(8.0);
+                        if ui
+                            .button(RichText::new("Set up emulator…").size(16.0))
+                            .clicked()
+                        {
+                            self.open_setup();
+                        }
+                        ui.label(RichText::new("or press Enter").color(DIM));
                     } else if self.loader.is_some() && self.games.is_empty() {
                         ui.spinner();
                     } else {
@@ -958,6 +991,33 @@ impl CadeApp {
             });
         ctx.request_repaint_after(left);
     }
+
+    /// The setup screen takes over the window. Keyboard focus moves freely here
+    /// (it's a form), and frontend key bindings are off so typing works.
+    fn setup_screen(&mut self, ctx: &egui::Context) {
+        let Some(form) = self.setup.as_mut() else {
+            return;
+        };
+        // Esc in a text box just leaves the box; Esc otherwise closes setup.
+        let was_typing = ctx.memory(|m| m.focused().is_some());
+        let outcome = form.show(ctx, &self.config_path);
+        let escape = !was_typing && ctx.input(|i| i.key_pressed(Key::Escape));
+        match outcome {
+            Outcome::Save => match form.apply(&self.config_path) {
+                Ok(notes) => {
+                    self.setup = None;
+                    self.show_toast(notes.join("  ·  "));
+                    self.rescan(ctx);
+                }
+                Err(e) => form.set_error(format!("{e:#}")),
+            },
+            Outcome::Cancel => self.setup = None,
+            Outcome::Nothing if escape => self.setup = None,
+            Outcome::Nothing => {}
+        }
+        self.gamepads.drain();
+        self.draw_toast(ctx);
+    }
 }
 
 impl eframe::App for CadeApp {
@@ -974,6 +1034,11 @@ impl eframe::App for CadeApp {
             self.draw_toast(ctx);
             // Keep polling for the exit and the gamepad kill combo.
             ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+
+        if self.setup.is_some() {
+            self.setup_screen(ctx);
             return;
         }
 

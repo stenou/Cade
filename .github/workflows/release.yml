@@ -117,6 +117,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Check cade.exe doesn't need the VC++ runtime
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if grep -qai 'vcruntime140.dll' "target/${{ matrix.target }}/release/cade.exe"; then
+            echo "::error::cade.exe imports vcruntime140.dll; the static CRT setting in .cargo/config.toml isn't applied."
+            exit 1
+          fi
+
       - name: Package
         shell: bash
         run: |
