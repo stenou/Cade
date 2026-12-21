@@ -78,18 +78,22 @@ winget install BrechtSanders.WinLibs.POSIX.UCRT   # then make sure its mingw64\b
 
 ## Releasing
 
-Releases are automatic, driven by [Conventional Commits](https://www.conventionalcommits.org/):
+Releases are manual: go to **Actions → Release → Run workflow** on `main`. The version comes from the [Conventional Commits](https://www.conventionalcommits.org/) since the last `vX.Y.Z` tag:
 
 | Commit message            | Version bump |
 |---------------------------|--------------|
-| `fix: ...`                | patch        |
+| `fix: ...`, `perf: ...`   | patch        |
 | `feat: ...`               | minor        |
 | `feat!: ...` or a `BREAKING CHANGE:` footer | major (minor while on 0.x) |
-| `chore:`, `docs:`, `ci:`, ... | none     |
+| `chore:`, `docs:`, `ci:`, ... | none (nothing to release) |
 
-On each push to `main`, [release-please](https://github.com/googleapis/release-please) opens or updates a release PR that bumps `Cargo.toml` and writes `CHANGELOG.md`. Merging it tags `vX.Y.Z`, publishes the GitHub release and attaches Windows, Linux and macOS builds.
+The workflow builds Windows, Linux and macOS binaries, then creates the tag and GitHub release with the binaries and generated release notes attached. It publishes nothing unless every build succeeds. The first release uses the version in `Cargo.toml` (0.1.0). After that, the version comes from tags and is stamped into the build, so `Cargo.toml` in the repo is not bumped.
 
-One-time repo setting: **Settings → Actions → General → Workflow permissions →** enable *Allow GitHub Actions to create and approve pull requests*.
+Run options:
+- **bump**: `auto` decides from the commits. `patch` / `minor` / `major` forces that bump, taken literally, so `major` on 0.x gives 1.0.0.
+- **dry run**: shows the version and release notes in the run summary without building or publishing anything.
+
+The logic lives in [`.github/scripts/next-version.sh`](.github/scripts/next-version.sh), which you can run locally from the repo root to preview the next version.
 
 ## Layout
 

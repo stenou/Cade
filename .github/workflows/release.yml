@@ -1,40 +1,84 @@
 name: Release
 
-# On every push to main, release-please reads the Conventional Commit messages
-# since the last release and opens (or updates) a release PR that bumps the
-# version in Cargo.toml and updates CHANGELOG.md:
-#   fix: ...        -> patch
-#   feat: ...       -> minor
-#   feat!: / BREAKING CHANGE: -> major (minor while the version is 0.x)
-# Merging that PR tags vX.Y.Z, creates the GitHub release, and the build job
-# attaches binaries to it.
+# Manual releases, versioned from Conventional Commits.
+# Run it from Actions -> Release -> Run workflow (on main):
+#   1. version: work out the next version from the commits since the last tag
+#      (feat: -> minor, fix:/perf: -> patch, feat!:/BREAKING CHANGE: -> major,
+#      minor while on 0.x), or use the bump you picked. Stops here if there is
+#      nothing to release, or on a dry run.
+#   2. build: compile Windows, Linux and macOS binaries with that version stamped in.
+#   3. publish: create the vX.Y.Z tag and GitHub release with the binaries attached,
+#      only once every build has succeeded.
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (auto = decide from commit messages)"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      dry_run:
+        description: "Dry run: only show the version and release notes"
+        type: boolean
+        default: false
+
+# Never run two releases at once, so they can't claim the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
-  pull-requests: write
 
 jobs:
-  release-please:
+  version:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
     steps:
-      - uses: googleapis/release-please-action@v4
-        id: release
+      - name: Only release from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are made from main; this run is on ${GITHUB_REF_NAME}."
+          exit 1
+
+      - uses: actions/checkout@v4
         with:
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          fetch-depth: 0 # full history and tags
+
+      - name: Work out the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: bash .github/scripts/next-version.sh notes.md
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            echo "::notice::Nothing to release: no feat/fix/breaking commits since the last tag. Pick a bump to force one."
+            echo "### Nothing to release" >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ "$DRY_RUN" = true ]; then heading="Dry run: would release v$VERSION"; else heading="Releasing v$VERSION"; fi
+            { echo "## $heading"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+            cat notes.md
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: steps.next.outputs.version != ''
+        with:
+          name: release-notes
+          path: notes.md
 
   build:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: version
+    if: needs.version.outputs.version != '' && !inputs.dry_run
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - os: windows-latest
@@ -64,25 +108,56 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - name: Stamp version
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          perl -0pi -e 's/(name = "cade"\r?\nversion = )"[^"]*"/$1"$ENV{VERSION}"/' Cargo.lock
+          grep -m1 '^version' Cargo.toml
+
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
         run: |
-          name="cade-${{ needs.release-please.outputs.tag_name }}-${{ matrix.target }}"
+          name="cade-${{ needs.version.outputs.tag }}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" README.md "$name/"
+          cp -r extras "$name/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$name.zip" "$name" > /dev/null
-            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
           else
             tar czf "$name.tar.gz" "$name"
-            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
 
-      - name: Upload to release
-        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: |
+            cade-*.zip
+            cade-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.release-please.outputs.tag_name }}" "$ASSET" --clobber
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ls -l dist
+          gh release create "$TAG" dist/cade-* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes-file dist/notes.md
