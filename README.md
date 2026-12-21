@@ -1,0 +1,106 @@
+# Cade
+
+An arcade emulator frontend written in Rust ([egui](https://github.com/emilk/egui)). It lists the games in your ROM folders, shows snapshots and MAME metadata, and launches the emulator. You can drive it from the couch with a keyboard or a gamepad.
+
+## Features
+
+- Any number of emulators, each with its own ROM folders, file extensions and command line
+- MAME metadata (real titles, year, manufacturer, parent/clone) read from `mame -listxml`, cached per MAME version
+- BIOS, device and mechanical sets are hidden automatically, and so are games MAME marks as not working. Clones can be hidden too
+- Optional [catver.ini](https://www.progettosnaps.net/catver/) support adds genres, excludes categories (casino, mahjong, slot machines…) and can hide mature titles
+- Snapshots from `snap/<rom>.png`, `snap/<rom>.jpg` or MAME's `snap/<rom>/0000.png`, falling back to the parent's snapshot for clones
+- Favorites, play count, time played and last played, saved between runs
+- Filters (All, Favorites, Recently played) and live search
+- Keyboard and gamepad controls you can remap, including Ctrl/Alt/Shift on their own for arcade encoders
+- Built for cabinets: a menu with Restart / Shut down / Exit to desktop, a mouse cursor that hides when idle, and a gamepad combo that force-quits a stuck game
+- Minimizes while a game runs, and reliably takes the foreground back when the emulator exits
+
+## Running
+
+```sh
+cargo run --release
+# or with a specific config file
+cargo run --release -- --config path/to/config.toml
+```
+
+On first run Cade writes a commented default config to `%APPDATA%\cade\config.toml` (`~/.config/cade/config.toml` on Linux). Edit it to point at your emulator, then choose **Rescan games** from the menu (or press **R**) to reload. Favorites and stats are kept in `state.json` in the same data folder.
+
+```toml
+[[emulator]]
+name = "MAME"
+executable = "C:/mame/mame.exe"
+working_dir = "C:/mame"
+args = ["{name}", "-rompath", "{rom_dir}"]   # {path} {name} {file} {rom_dir}
+rom_dirs = ["C:/mame/roms"]
+extensions = ["zip", "7z"]
+snap_dirs = ["C:/mame/snap"]
+metadata = "mame"                            # or "none"
+```
+
+## Controls
+
+The defaults below work with a keyboard, an Xbox-style pad, and I-PAC style arcade encoders, which send `1` for Start, `5` for Coin and LCtrl / LAlt / Space for buttons 1–3. Remap any action in the `[keys]` and `[gamepad]` sections of the config.
+
+| Action (config name)      | Keyboard                    | Gamepad           |
+|---------------------------|-----------------------------|-------------------|
+| Move (`up`, `down`)       | Up / Down                   | D-pad, left stick |
+| Page (`page_up`, `page_down`) | Left / Right, PgUp / PgDn | D-pad left / right |
+| First / last (`home`, `end`) | Home / End               |                   |
+| Play (`launch`)           | Enter, 1, Ctrl, double-click | A, Start         |
+| Back / menu (`back`)      | Esc, Backspace, Alt         | B                 |
+| Menu (`menu`)             | M                           | Guide             |
+| Favorite (`favorite`)     | F, Space                    | Y                 |
+| Next / prev filter (`next_filter`, `prev_filter`) | Tab, 2 | RB, Select / LB |
+| Search (`search`)         | /                           |                   |
+| Hide clones (`toggle_clones`) | C                       | X                 |
+| Rescan (`rescan`)         | R                           |                   |
+| Fullscreen (`fullscreen`) | F11                         |                   |
+
+**Back** clears the search if there is one, otherwise it opens the menu: Back to games, Rescan, Toggle fullscreen, Exit to desktop (`allow_exit`), Restart and Shut down (`power_menu`).
+
+While a game runs, holding the gamepad `kill_combo` (default Start + Select) for `kill_hold_secs` force-quits the emulator.
+
+## Setting up a cabinet
+
+1. **Exit games without a keyboard.** Copy [`extras/mame/ctrlr/cade.cfg`](extras/mame/ctrlr/cade.cfg) to `<mame>/ctrlr/` and set `ctrlr cade` in `mame.ini`. Then Start + Coin (keys `1` + `5`) or Start + Select on a gamepad quits back to Cade. Setting `skip_gameinfo 1` in `mame.ini` also skips MAME's info screen.
+2. **Trim the list.** Download `catver.ini`, set `catver = "..."` on the emulator, and adjust `exclude_categories` / `hide_mature`.
+3. **Lock it down.** Set `fullscreen = true`, and set `allow_exit = false` so players can't drop to the desktop.
+4. **Boot straight into Cade (Windows).** Turn on automatic sign-in (`netplwiz`, or Settings → Accounts → Sign-in options). Put a shortcut to `cade.exe` in `shell:startup`, or for a true kiosk, make Cade the shell with [Shell Launcher](https://learn.microsoft.com/windows/configuration/shell-launcher/). Pause Windows Update and turn on Do Not Disturb so pop-ups don't cover games.
+
+## Building on Windows without Visual Studio
+
+The GNU toolchain works, but it needs `dlltool` from MinGW-w64:
+
+```sh
+rustup default stable-x86_64-pc-windows-gnu
+winget install BrechtSanders.WinLibs.POSIX.UCRT   # then make sure its mingw64\bin is on PATH
+```
+
+## Releasing
+
+Releases are automatic, driven by [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit message            | Version bump |
+|---------------------------|--------------|
+| `fix: ...`                | patch        |
+| `feat: ...`               | minor        |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major (minor while on 0.x) |
+| `chore:`, `docs:`, `ci:`, ... | none     |
+
+On each push to `main`, [release-please](https://github.com/googleapis/release-please) opens or updates a release PR that bumps `Cargo.toml` and writes `CHANGELOG.md`. Merging it tags `vX.Y.Z`, publishes the GitHub release and attaches Windows, Linux and macOS builds.
+
+One-time repo setting: **Settings → Actions → General → Workflow permissions →** enable *Allow GitHub Actions to create and approve pull requests*.
+
+## Layout
+
+| File | Purpose |
+|------|---------|
+| `src/config.rs`   | TOML config, default template, path resolution |
+| `src/library.rs`  | Background ROM scan, snapshot lookup, metadata and catver merge, list filters |
+| `src/mame.rs`     | Streaming `-listxml` parser and cache |
+| `src/launcher.rs` | Argument placeholders, process spawn / exit / force-quit, restart and shutdown |
+| `src/input.rs`    | Actions, configurable keyboard and gamepad bindings (gilrs), kill combo |
+| `src/state.rs`    | Favorites and play stats |
+| `src/platform.rs` | Taking the foreground back on Windows |
+| `src/app.rs`      | The UI and menu |
+| `extras/mame/`    | MAME controller config with exit combos |
